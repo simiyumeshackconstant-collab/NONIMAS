@@ -996,7 +996,8 @@ class MQTTService:
             return
 
         if receiver_id == caller_id:
-            return
+            logging.warning("Rejected call_accept: caller and receiver are identical")
+            return 
 
         # Compatibility: older Android versions may omit call_id.
         call = self._get_active_call(
@@ -1014,9 +1015,12 @@ class MQTTService:
         call_id = str(call["call_id"])
 
         with self.call_lock:
+            if call["status"] == "accepted":
+                return True
+            
             if call["status"] not in ("calling", "ringing"):
                 logging.warning(
-                    "Rejected call_accept for call in state %s",
+                    "Rejected call_accept in state %s",
                     call["status"],
                 )
                 return
@@ -1050,7 +1054,7 @@ class MQTTService:
             logging.exception("Failed to persist call acceptance")
             return
 
-        self.notify_call_user(
+        published = self.notify_call_user(
             caller_id,
             self.EVENT_CALL_ACCEPT,
             call_id=call_id,
@@ -1059,6 +1063,8 @@ class MQTTService:
         )
 
         logging.info("Call accepted: %s", call_id)
+        return published
+
     def handle_call_connected(self, topic, payload):
         """
         Record the time WebRTC actually establishes a connection.
@@ -1157,7 +1163,7 @@ class MQTTService:
                 or parts[:2] != ["nonimas", "in"]
                 or not parts[2].isdigit()
             ):
-                return
+                return False
 
             receiver_id = int(parts[2])
             caller_id = int(payload.get("caller_id"))
@@ -1168,14 +1174,14 @@ class MQTTService:
                 payload_receiver_id is not None
                 and int(payload_receiver_id) != receiver_id
             ):
-                return
+                return False
 
         except (TypeError, ValueError):
             logging.warning("Invalid call_reject payload")
             return
 
         if receiver_id == caller_id:
-            return
+            return False
 
         call = self._get_active_call(
             caller_id,
@@ -1205,17 +1211,18 @@ class MQTTService:
         )
 
         if not finalized:
-            return
+            return False
 
-        self.notify_call_user(
+        published = self.notify_call_user(
             caller_id,
             self.EVENT_CALL_REJECT,
             call_id=call_id,
             caller_id=caller_id,
             receiver_id=receiver_id,
         )
-
+        
         logging.info("Call rejected: %s", call_id)
+        return published
     def handle_call_end(self, topic, payload):
         """End a call and create the correct history outcome."""
 
@@ -1227,7 +1234,7 @@ class MQTTService:
                 or parts[:2] != ["nonimas", "in"]
                 or not parts[2].isdigit()
             ):
-                return
+                return False
 
             sender_id = int(parts[2])
             user_id = int(payload.get("user_id", sender_id))
@@ -1236,13 +1243,13 @@ class MQTTService:
 
         except (TypeError, ValueError):
             logging.warning("Invalid call_end payload")
-            return
+            return False
 
         # Do not allow one user to end another user's call by
         # supplying a different user_id in the payload.
         if sender_id != user_id or sender_id == other_user_id:
             logging.warning("Rejected call_end: participant mismatch")
-            return
+            return False
 
         call = self._get_active_call(
             sender_id,
@@ -1254,14 +1261,14 @@ class MQTTService:
             logging.warning(
                 "Rejected call_end: no matching active call"
             )
-            return
+            return False
 
         call_id = str(call["call_id"])
         caller_id = int(call["caller_id"])
         receiver_id = int(call["receiver_id"])
 
         if call["status"] in self.TERMINAL_CALL_STATUSES:
-            return
+            return False
 
         if call["status"] in ("accepted", "connected"):
             outcome = "ended"

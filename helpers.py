@@ -236,7 +236,8 @@ def send_incoming_call_notification(
     receiver_id,
     caller_id,
     caller_name,
-    call_type
+    call_type,
+    call_id
 ):
     tokens = UserDeviceToken.query.filter_by(
         user_id=receiver_id
@@ -258,6 +259,7 @@ def send_incoming_call_notification(
             message = messaging.Message(
                 data={
                     "type": "incoming_call",
+                    "call_id": str(call_id),
                     "caller_id": str(caller_id),
                     "caller_name": str(
                         caller_name or "Nonimas user"
@@ -278,6 +280,7 @@ def send_incoming_call_notification(
                 f"receiver={receiver_id}, "
                 f"caller={caller_id}, "
                 f"call_type={call_type}, "
+                f"call_id={call_id}, "
                 f"response={response}"
             )
 

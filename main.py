@@ -3694,6 +3694,101 @@ def register_fcm_token():
     return success_response(
         "FCM token registered"
     )
+@api_bp.post("/calls/<string:call_id>/accept")
+@jwt_required()
+def accept_call_http(call_id):
+
+    user_id = int(get_jwt_identity())
+
+    call = mqtt_service._get_active_call(
+        user_a=user_id,
+        user_b=(
+            mqtt_service.calls.get(str(call_id), {})
+            .get("caller_id")
+        ),
+        call_id=call_id,
+    )
+
+    if not call:
+        return error_response(
+            "Call not found or no longer active",
+            404
+        )
+
+    if int(call["receiver_id"]) != user_id:
+        return error_response(
+            "Only the receiver can accept this call",
+            403
+        )
+
+    success = mqtt_service.handle_call_accept(
+        mqtt_service.inbound_topic(user_id),
+        {
+            "type": "call_accept",
+            "caller_id": call["caller_id"],
+            "receiver_id": user_id,
+            "call_id": call_id,
+        }
+    )
+
+    if not success:
+        return error_response(
+            "Unable to accept call",
+            409
+        )
+
+    return success_response(
+        "Call accepted",
+        {
+            "call_id": call_id,
+            "status": "accepted",
+        }
+    )
+
+
+@api_bp.post("/calls/<string:call_id>/reject")
+@jwt_required()
+def reject_call_http(call_id):
+
+    user_id = int(get_jwt_identity())
+
+    call = mqtt_service.calls.get(str(call_id))
+
+    if not call:
+        return error_response(
+            "Call not found or no longer active",
+            404
+        )
+
+    if int(call["receiver_id"]) != user_id:
+        return error_response(
+            "Only the receiver can reject this call",
+            403
+        )
+
+    success = mqtt_service.handle_call_reject(
+        mqtt_service.inbound_topic(user_id),
+        {
+            "type": "call_reject",
+            "caller_id": call["caller_id"],
+            "receiver_id": user_id,
+            "call_id": call_id,
+        }
+    )
+
+    if not success:
+        return error_response(
+            "Unable to reject call",
+            409
+        )
+
+    return success_response(
+        "Call rejected",
+        {
+            "call_id": call_id,
+            "status": "declined",
+        }
+    )
 # ==========================================================
 # GIFTS
 # ==========================================================
