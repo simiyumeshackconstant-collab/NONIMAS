@@ -686,6 +686,12 @@ class MQTTService:
                 caller_name=getattr(caller, "full_name", None)
                 or "Nonimas user",
                 call_type=call_type,
+                call_id=call_id
+            )
+            logging.info(
+                "Incoming call notification sent"
+                "call_id=%s caller=%s receiver=%s",
+                call_id, caller_id, receiver_id
             )
         except Exception:
             logging.exception("Failed to send incoming-call notification")
