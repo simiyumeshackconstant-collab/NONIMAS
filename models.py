@@ -117,6 +117,7 @@ class ChatMessage(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     deleted_for_sender = db.Column(db.Boolean,nullable=False,default=False)
     deleted_for_receiver = db.Column(db.Boolean,nullable=False,default=False)
+    edited = db.Column(db.Boolean,nullable=False,default=False)
     message_type = db.Column(db.String(20),nullable=False,default="text",)
     call_id = db.Column(db.String(36),nullable=True,index=True,)
     call_duration = db.Column(db.Integer,nullable=True,)

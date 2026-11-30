@@ -569,8 +569,8 @@ class MQTTService:
             logging.warning("Call participant does not exist")
             return
 
-        call_id = str(uuid.uuid4())
         now = datetime.utcnow()
+        call_id = str(uuid.uuid4())
 
         with self.call_lock:
             if caller_id in self.active_calls:
@@ -583,19 +583,24 @@ class MQTTService:
                 return
 
             if receiver_id in self.active_calls:
-                busy_call_id = str(uuid.uuid4())
+                busy_call = {
+                    "call_id": call_id,
+                    "caller_id": caller_id,
+                    "receiver_id": receiver_id,
+                    "call_type": call_type,
+                    "status": "busy",
+                    "created_at": now,
+                    "answered": False,
+                    "connected_at": None,
+                }
                 self._create_call_history(
-                    {
-                        "call_id": busy_call_id,
-                        "caller_id": caller_id,
-                        "receiver_id": receiver_id,
-                    },
+                    busy_call,
                     outcome="busy",
                     duration_seconds=0,
                 )
                 self.notify_call_user(
                     caller_id,
-                    self.EVENT_CALL_RINGING,
+                    "call_busy",
                     call_id=busy_call_id,
                     receiver_id=receiver_id,
                 )
@@ -950,6 +955,29 @@ class MQTTService:
         if sender_id == receiver_id:
             logging.warning("Rejected WebRTC signal: sender and receiver are identical")
             return
+        call_id = str(payload.get("call_id", "")).strip()
+        if not call_id:
+            return
+        with self.call_lock:
+            call = self._get_active_call(
+                sender_id,
+                receiver_id,
+                call_id=call_id,
+            )
+
+            if not call:
+                logging.warning("Rejected WebRTC signal: unknown call_id")
+                return
+            if(
+                not call.get("answered")
+                and call.get("status") not in ("accepted", "connected")
+            ):
+                return
+            participants = {int(call["caller_id"]), int(call["receiver_id"])}
+
+            if {sender_id, receiver_id} != participants:
+                logging.warning("Rejected WebRTC signal: participant mismatch")
+                return 
 
         # Only permit supported WebRTC signaling events.
         if event_type not in (
@@ -1016,41 +1044,24 @@ class MQTTService:
             logging.warning(
                 "Rejected call_accept: no matching active call"
             )
-            return
+            return False
 
         call_id = str(call["call_id"])
-
-        with self.call_lock:
-            if call["status"] == "accepted":
-                return True
-            
-            if call["status"] not in ("calling", "ringing"):
-                logging.warning(
-                    "Rejected call_accept in state %s",
-                    call["status"],
-                )
-                return
-
-            call["status"] = "accepted"
-            call["answered"] = True
-
-            timer = self.call_timers.pop(call_id, None)
-            if timer:
-                timer.cancel()
-
         try:
             session = self._get_call_session(call_id)
-
             if not session:
                 logging.error(
-                    "CallSession missing during acceptance: %s",
-                    call_id,
+                    "CallSession missing during acceptance: %s", call_id
                 )
-                return
-
+                return False
+            if (
+                session.caller_id != caller_id
+                or session.receiver_id != receiver_id
+            ):
+                return False
             if session.status not in ("calling", "ringing"):
-                return
-
+                return False
+          
             session.status = "accepted"
             session.accepted_at = datetime.utcnow()
             db.session.commit()
@@ -1058,8 +1069,13 @@ class MQTTService:
         except Exception:
             db.session.rollback()
             logging.exception("Failed to persist call acceptance")
-            return
-
+            return False
+        with self.call_lock:
+            active_call = self.calls.get(call_id)
+            if not active_call:
+                return False
+            active_call["status"] = "accepted"
+            active_call["answered"] = True
         published = self.notify_call_user(
             caller_id,
             self.EVENT_CALL_ACCEPT,

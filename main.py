@@ -3218,7 +3218,7 @@ def get_messages(other_user):
                         True,
 
                     "edited":
-                        False,
+                        message.edited,
 
                     "deleted":
                         False
@@ -3429,6 +3429,197 @@ def user_status(user_id):
             )
         }
     )
+@api_bp.put("/chat/messages/<int:message_id>/edit")
+@jwt_required()
+def edit_message(message_id):
+
+    user_id = int(get_jwt_identity())
+
+    data = request.get_json(silent=True) or {}
+
+    new_text = data.get("message")
+
+    if not isinstance(new_text, str):
+
+        return error_response(
+            "Message text is required"
+        )
+
+    new_text = new_text.strip()
+
+    if not new_text:
+
+        return error_response(
+            "Message cannot be empty"
+        )
+
+    message = ChatMessage.query.get(message_id)
+
+    if not message:
+
+        return error_response(
+            "Message not found",
+            404
+        )
+
+    # Only the original sender can edit.
+    if message.sender_id != user_id:
+
+        return error_response(
+            "Only the sender can edit this message",
+            403
+        )
+
+    # Do not edit deleted messages.
+    if message.deleted_for_sender or message.deleted_for_receiver:
+
+        return error_response(
+            "This message can no longer be edited",
+            400
+        )
+
+    # Restrict editing to ordinary text messages.
+    if message.message_type == "call" or message.media_url:
+
+        return error_response(
+            "Only text messages can be edited",
+            400
+        )
+
+    message.message = new_text
+    message.edited = True
+
+    db.session.commit()
+
+    payload = {
+        "type": "message_edited",
+        "message_id": message.id,
+        "sender_id": message.sender_id,
+        "receiver_id": message.receiver_id,
+        "message": message.message,
+        "edited": True
+    }
+
+    # Notify both participants.
+    mqtt_service.publish(
+        mqtt_service.user_topic(message.sender_id),
+        payload
+    )
+
+    mqtt_service.publish(
+        mqtt_service.user_topic(message.receiver_id),
+        payload
+    )
+
+    return success_response(
+        "Message edited successfully",
+        {
+            "message_id": message.id,
+            "message": message.message,
+            "edited": True
+        }
+    )
+@api_bp.post("/chat/messages/<int:message_id>/delete-for-me")
+@jwt_required()
+def delete_message_for_me(message_id):
+
+    user_id = int(get_jwt_identity())
+
+    message = ChatMessage.query.get(message_id)
+
+    if not message:
+        return error_response("Message not found", 404)
+
+    # Determine which side of the conversation is requesting deletion.
+    if message.sender_id == user_id:
+
+        message.deleted_for_sender = True
+
+    elif message.receiver_id == user_id:
+
+        message.deleted_for_receiver = True
+
+    else:
+
+        return error_response(
+            "You are not part of this conversation",
+            403
+        )
+
+    db.session.commit()
+
+    mqtt_service.publish(
+        mqtt_service.user_topic(user_id),
+        {
+            "type": "message_deleted_for_me",
+            "message_id": message.id,
+            "user_id": user_id
+        }
+    )
+
+    return success_response(
+        "Message deleted for you",
+        {
+            "message_id": message.id
+        }
+    )
+@api_bp.post("/chat/messages/<int:message_id>/delete-for-everyone")
+@jwt_required()
+def delete_message_for_everyone(message_id):
+
+    user_id = int(get_jwt_identity())
+
+    message = ChatMessage.query.get(message_id)
+
+    if not message:
+        return error_response("Message not found", 404)
+
+    # Only the original sender can delete for everyone.
+    if message.sender_id != user_id:
+
+        return error_response(
+            "Only the sender can delete this message for everyone",
+            403
+        )
+
+    # Do not allow deleting call-history records.
+    if message.message_type == "call":
+
+        return error_response(
+            "Call history messages cannot be deleted this way",
+            400
+        )
+
+    message.deleted_for_sender = True
+    message.deleted_for_receiver = True
+
+    db.session.commit()
+
+    payload = {
+        "type": "message_deleted_for_everyone",
+        "message_id": message.id,
+        "sender_id": message.sender_id,
+        "receiver_id": message.receiver_id
+    }
+
+    # Notify sender.
+    mqtt_service.publish(
+        mqtt_service.user_topic(message.sender_id),
+        payload
+    )
+
+    # Notify receiver.
+    mqtt_service.publish(
+        mqtt_service.user_topic(message.receiver_id),
+        payload
+    )
+
+    return success_response(
+        "Message deleted for everyone",
+        {
+            "message_id": message.id
+        }
+    )
 @api_bp.post("/chat/message")
 @jwt_required()
 def delete_message():
@@ -3632,9 +3823,10 @@ def unread_counts():
     unread = db.session.query(
         ChatMessage.sender_id,
         db.func.count(ChatMessage.id)
-    ).filter_by(
-        receiver_id=user_id,
-        is_read=False
+    ).filter(
+        ChatMessage.receiver_id == user_id,
+        ChatMessage.is_read == False,
+        ChatMessage.deleted_for_receiver == False
     ).group_by(
         ChatMessage.sender_id
     ).all()
