@@ -3284,32 +3284,45 @@ def send_message():
 
         if file:
 
-            uploaded = cloudinary.uploader.upload(
-                file,
-                resource_type="auto"
+            original_filename = secure_filename(
+                file.filename or "attachment"
             )
 
-            media_url = uploaded.get("secure_url")
+            extension = os.path.splitext(original_filename)[1].lower()
 
-            mime = (
-                file.mimetype
-                or ""
-            ).lower()
+            filename_without_extension = os.path.splitext(original_filename)[0]
+            mime = (file.mimetype or "").lower()
+            #document uploads
+            if extension in (".pdf", ".doc", ".docx"):
+                public_id = (
+                   f"chat_documents/"
+                   f"{uuid.uuid4().hex}_{original_filename}"
+                )
 
-            if mime.startswith("image/"):
-                media_type = "image"
-
-            elif mime.startswith("video/"):
-                media_type = "video"
-
-            elif mime.startswith("audio/"):
-                media_type = "audio"
-
-            elif mime == "application/pdf":
-                media_type = "pdf"
-
-            else:
+                uploaded = cloudinary.uploader.upload(
+                    file,
+                    resource_type="raw",
+                    public_id=public_id
+                )
                 media_type = "doc"
+            else:
+                
+                uploaded = cloudinary.uploader.upload(
+                    file,
+                    resource_type="auto",
+                )
+                if mime.startswith("image/"):
+                    media_type = "image"
+                elif mime.startswith("video/"):
+                    media_type = "video"
+                elif mime.startswith("audio/"):
+                    media_type = "audio"
+                elif mime == "application/pdf":
+                    media_type = "pdf"
+
+                else:
+                    media_type = "doc"
+            media_url = uploaded.get("secure_url")
 
         if not text and not media_url:
             return error_response("Empty message")
