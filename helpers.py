@@ -400,6 +400,8 @@ ALLOWED_DP_EXTENSIONS = {
     "mp4",
     "mov",
     "docx",
+    "doc",
+    "m4a",
     "pdf"
 
 }
