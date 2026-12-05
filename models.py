@@ -109,6 +109,8 @@ class UserGiftBalance(db.Model):
 class ChatMessage(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     media_url = db.Column(db.String(500))
+    file_name = db.Column(db.String(255), nullable=True)
+    mime_type = db.Column(db.String(150), nullable=True)
     sender_id = db.Column(db.Integer, index=True)
     media_type = db.Column(db.String(50))
     receiver_id = db.Column(db.Integer, index=True)

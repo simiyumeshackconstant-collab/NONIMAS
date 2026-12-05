@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 from decimal import Decimal
 import uuid
+import mimetypes
 import os
 import firebase_admin
 from firebase_admin import credentials, messaging
@@ -3199,13 +3200,10 @@ def get_messages(other_user):
 
                     "message":
                         message.message,
-
-                    "media_url":
-                        message.media_url,
-
-                    "media_type":
-                        message.media_type,
-
+                    "media_url": message.media_url,
+                    "media_type": message.media_type,
+                    "file_name": message.file_name,
+                    "mime_type": message.mime_type,
                     "created_at":
                         message.created_at.strftime(
                             "%Y-%m-%d %H:%M"
@@ -3281,48 +3279,48 @@ def send_message():
 
         media_url = None
         media_type = None
+        file_name = None
+        mime_type = None
 
-        if file:
+        if file and file.filename:
 
-            original_filename = secure_filename(
-                file.filename or "attachment"
-            )
+            original_filename = secure_filename(file.filename)
 
             extension = os.path.splitext(original_filename)[1].lower()
 
-            filename_without_extension = os.path.splitext(original_filename)[0]
             mime = (file.mimetype or "").lower()
-            #document uploads
+            file_name = original_filename
+            if not mime or mime == "application/octet-stream":
+                mime, _ =mimetypes.guess_type(original_filename)
+            mime_type = mime or "application/octet-stream"
+            #document upload
             if extension in (".pdf", ".doc", ".docx"):
                 public_id = (
-                   f"chat_documents/"
-                   f"{uuid.uuid4().hex}_{original_filename}"
+                    f"chat_documents/"
+                    f"{uuid.uuid4().hex}_{original_filename}"
                 )
-
                 uploaded = cloudinary.uploader.upload(
                     file,
                     resource_type="raw",
                     public_id=public_id
                 )
-                media_type = "doc"
+                media_type = "pdf" if extension == ".pdf" else "doc"
             else:
-                
                 uploaded = cloudinary.uploader.upload(
                     file,
-                    resource_type="auto",
+                    resource_type="auto"
                 )
-                if mime.startswith("image/"):
+                if mime_type.startswith("image/"):
                     media_type = "image"
-                elif mime.startswith("video/"):
+                elif mime_type.startswith("video/"):
                     media_type = "video"
-                elif mime.startswith("audio/"):
+                elif mime_type.startswith("audio/"):
                     media_type = "audio"
-                elif mime == "application/pdf":
-                    media_type = "pdf"
-
                 else:
                     media_type = "doc"
             media_url = uploaded.get("secure_url")
+            if not media_url:
+                raise Exception("Cloudinary upload failed")
 
         if not text and not media_url:
             return error_response("Empty message")
@@ -3332,7 +3330,9 @@ def send_message():
             receiver_id=receiver_id,
             message=text,
             media_url=media_url,
-            media_type=media_type
+            media_type=media_type,
+            file_name=file_name,
+            mime_type=mime_type
         )
 
         db.session.add(message)
@@ -3373,6 +3373,8 @@ def send_message():
             "message": message.message or "",
             "media_url": message.media_url,
             "media_type": message.media_type,
+            "file_name": message.file_name,
+            "mime_type": message.mime_type,
             "created_at": message.created_at.strftime(
                 "%Y-%m-%d %H:%M"
             )
@@ -3403,6 +3405,8 @@ def send_message():
                 "message": message.message,
                 "media_url": message.media_url,
                 "media_type": message.media_type,
+                "file_name": message.file_name,
+                "mime_type": message.mime_type,
                 "created_at": message.created_at.strftime(
                     "%Y-%m-%d %H:%M"
                 )
