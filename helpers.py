@@ -151,6 +151,18 @@ def send_otp_email(to_email, otp):
 
     return True
 
+def format_utc_timestamp(value):
+    if not value:
+        return None
+
+    # Your existing database timestamps are naive UTC.
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+
+    # Ensure the timestamp is UTC.
+    value = value.astimezone(timezone.utc)
+
+    return value.isoformat(timespec="seconds").replace("+00:00", "Z")
 
 # ==========================================================
 # NOTIFICATIONS

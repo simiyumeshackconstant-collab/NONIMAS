@@ -55,6 +55,7 @@ from helpers import (
     add_to_wallet,
     send_incoming_call_notification,
     create_buddy_milestone,
+    format_utc_timestamp,
     send_chat_message_notification
 )
 
@@ -3068,8 +3069,9 @@ def get_chats():
 
             if latest_message.created_at:
                 latest_timestamp = latest_message.created_at
-                last_message_time = latest_message.created_at.strftime("%H:%M")
-
+                last_message_time = format_utc_timestamp(
+                    latest_message.created_at
+                )
         unread_count = (
             ChatMessage.query
             .filter(
@@ -3088,16 +3090,16 @@ def get_chats():
             "online": bool(other_user.is_online),
             "typing": False,
             "last_seen": (
-                other_user.last_seen.strftime("%H:%M")
+                format_utc_timestamp(other_user.last_seen)
                 if other_user.last_seen
                 else ""
             ),
             "last_message": last_message,
             "last_message_time": last_message_time,
             "latest_message_at": (
-                latest_message.created_at.strftime("%Y-%m-%d %H:%M:%S")
+                format_utc_timestamp(latest_message.created_at)
                 if latest_message and latest_message.created_at
-                else ""
+                else None
             ),
             "_latest_timestamp": latest_timestamp,
             "unread_count": unread_count
@@ -3204,10 +3206,9 @@ def get_messages(other_user):
                     "media_type": message.media_type,
                     "file_name": message.file_name,
                     "mime_type": message.mime_type,
-                    "created_at":
-                        message.created_at.strftime(
-                            "%Y-%m-%d %H:%M"
-                        ),
+                    "created_at": format_utc_timestamp(
+                        message.created_at
+                    ),
 
                     "is_read":
                         message.is_read,
@@ -3375,8 +3376,8 @@ def send_message():
             "media_type": message.media_type,
             "file_name": message.file_name,
             "mime_type": message.mime_type,
-            "created_at": message.created_at.strftime(
-                "%Y-%m-%d %H:%M"
+            "created_at": format_utc_timestamp(
+                message.created_at
             )
         }
 
@@ -3407,8 +3408,8 @@ def send_message():
                 "media_type": message.media_type,
                 "file_name": message.file_name,
                 "mime_type": message.mime_type,
-                "created_at": message.created_at.strftime(
-                    "%Y-%m-%d %H:%M"
+                "created_at": format_utc_timestamp(
+                    message.created_at
                 )
             }
         )
