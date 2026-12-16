@@ -3175,11 +3175,12 @@ def get_messages(other_user):
     if unread_messages:
 
         mqtt_service.publish(
-            mqtt_service.user_topic(user_id),
+            mqtt_service.user_topic(other_user),
             { 
                 "type": "messages_read",
                 "message_ids": unread_messages,
-                "reader": user_id
+                "reader": user_id,
+                "conversation_id": other_user
             }
         )
 
@@ -3369,6 +3370,7 @@ def send_message():
             print(f"FCM chat notification error: {e}")
         payload = {
             "type": "new_message",
+            "id": message.id,
             "message_id": message.id,
             "sender_id": user_id,
             "receiver_id": receiver_id,
@@ -3379,7 +3381,11 @@ def send_message():
             "mime_type": message.mime_type,
             "created_at": format_utc_timestamp(
                 message.created_at
-            )
+            ),
+            "is_read": message.is_read,
+            "delivered": True,
+            "edited": False,
+
         }
 
         mqtt_service.publish(
