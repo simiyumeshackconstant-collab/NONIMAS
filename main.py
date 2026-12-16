@@ -3440,11 +3440,11 @@ def user_status(user_id):
     return success_response(
         "User status retrieved",
         {
-            "online": user.is_online,
+            "online": bool(user.is_online),
             "last_seen": (
-                user.last_seen.strftime("%H:%M")
+                format_utc_timestamp(user.last_seen)
                 if user.last_seen
-                else "recently"
+                else None
             )
         }
     )
