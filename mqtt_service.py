@@ -396,11 +396,7 @@ class MQTTService:
     def inbound_topic(user_id):
         return f"nonimas/in/{user_id}"
 
-    def handle_typing(
-        self,
-        topic,
-        payload
-    ):
+    def handle_typing(self,topic,payload):
 
         sender_id = payload.get("sender_id")
         receiver_id = payload.get("receiver_id")
@@ -412,7 +408,7 @@ class MQTTService:
             self.user_topic(receiver_id),
             {
                 "type": "typing",
-                "user_id": sender_id
+                "sender_id": sender_id
             }
         )
 
@@ -420,11 +416,7 @@ class MQTTService:
     # STOP TYPING
     # =========================================================
 
-    def handle_stop_typing(
-        self,
-        topic,
-        payload
-    ):
+    def handle_stop_typing(self,topic,payload):
 
         sender_id = payload.get("sender_id")
         receiver_id = payload.get("receiver_id")
@@ -436,7 +428,7 @@ class MQTTService:
             self.user_topic(receiver_id),
             {
                 "type": "stop_typing",
-                "user_id": sender_id
+                "sender_id": sender_id
             }
         )
     def handle_new_message(
