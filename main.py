@@ -67,12 +67,6 @@ from helpers import (
 
 api_bp = Blueprint("api", __name__)
 
-# ==========================================================
-# ROUTES START BELOW
-# ==========================================================
-# ==========================================================
-# AUTH
-# ==========================================================
 
 @api_bp.post("/auth/register")
 def register():
@@ -412,11 +406,51 @@ def me():
             "is_admin": user.is_admin
         }
     )
+@api_bp.post("/auth/presence/heartbeat")
+@jwt_required()
+def presence_heartbeat():
 
+    user_id = get_jwt_identity()
 
+    user = User.query.get(user_id)
+
+    if not user:
+        return error_response(
+            "User not found",
+            404
+        )
+
+    user.is_online = True
+    user.last_seen = datetime.utcnow()
+
+    db.session.commit()
+
+    return success_response(
+        "Presence updated",
+        {
+            "user_id": user.id,
+            "online": True,
+            "last_seen": user.last_seen.isoformat()
+        }
+    )
 @api_bp.post("/auth/logout")
 @jwt_required()
 def logout():
+
+    user_id = get_jwt_identity()
+
+    user = User.query.get(user_id)
+
+    if not user:
+        return error_response(
+            "User not found",
+            404
+        )
+
+    user.is_online = False
+    user.last_seen = datetime.utcnow()
+
+    db.session.commit()
 
     return success_response(
         "Logged out successfully"
@@ -546,6 +580,379 @@ def internal_server_error(error):
         "Internal server error",
         500
     )
+
+# ==========================================================
+# CREATE POST
+# ==========================================================
+
+@api_bp.post("/posts")
+@jwt_required()
+def create_post_api():
+
+    try:
+
+        user_id = int(
+            get_jwt_identity()
+        )
+
+        content = request.form.get(
+            "content",
+            ""
+        ).strip()
+
+        file = request.files.get("file")
+
+        media_url = None
+        media_type = None
+
+        # ======================================================
+        # MEDIA
+        # ======================================================
+
+        if file and file.filename:
+
+            original_filename = file.filename.strip()
+
+            # --------------------------------------------------
+            # Get extension from filename
+            # --------------------------------------------------
+
+            extension = os.path.splitext(
+                original_filename
+            )[1].lower()
+
+            # --------------------------------------------------
+            # Get MIME type
+            # --------------------------------------------------
+
+            mime_type = (
+                file.mimetype or ""
+            ).lower()
+
+            # --------------------------------------------------
+            # If Android didn't provide an extension,
+            # determine it from MIME type.
+            # --------------------------------------------------
+
+            if not extension:
+
+                mime_extensions = {
+
+                    "image/jpeg": ".jpg",
+                    "image/jpg": ".jpg",
+                    "image/png": ".png",
+                    "image/gif": ".gif",
+                    "image/webp": ".webp",
+
+                    "video/mp4": ".mp4",
+                    "video/webm": ".webm",
+                    "video/quicktime": ".mov",
+
+                    "application/pdf": ".pdf",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx"
+                }
+
+                extension = mime_extensions.get(
+                    mime_type,
+                    ""
+                )
+
+            # --------------------------------------------------
+            # Still no extension = unsupported file
+            # --------------------------------------------------
+
+            if not extension:
+
+                return error_response(
+                    "Unable to determine file type"
+                )
+
+            # --------------------------------------------------
+            # Normalize extension
+            # --------------------------------------------------
+
+            ext = extension.replace(
+                ".",
+                ""
+            ).lower()
+
+            # --------------------------------------------------
+            # Supported types
+            # --------------------------------------------------
+
+            image_extensions = {
+                "png",
+                "jpg",
+                "jpeg",
+                "gif",
+                "webp"
+            }
+
+            video_extensions = {
+                "mp4",
+                "webm",
+                "mov"
+            }
+
+            document_extensions = {
+                "pdf",
+                "docx"
+            }
+
+            # --------------------------------------------------
+            # Determine media type
+            # --------------------------------------------------
+
+            if ext in image_extensions:
+
+                media_type = "image"
+
+            elif ext in video_extensions:
+
+                media_type = "video"
+
+            elif ext in document_extensions:
+
+                media_type = "file"
+
+            else:
+
+                return error_response(
+                    "Unsupported file type"
+                )
+
+            # --------------------------------------------------
+            # Upload to Cloudinary
+            # --------------------------------------------------
+
+            upload = cloudinary.uploader.upload(
+                file,
+                resource_type="auto"
+            )
+
+            media_url = upload.get(
+                "secure_url"
+            )
+
+            if not media_url:
+
+                raise Exception(
+                    "Media upload failed"
+                )
+
+        # ======================================================
+        # CREATE POST
+        # ======================================================
+
+        post = Post(
+
+            user_id=user_id,
+
+            anon_name="Anonymous",
+
+            content=content,
+
+            media_url=media_url,
+
+            media_type=media_type
+
+        )
+
+        db.session.add(post)
+
+        db.session.commit()
+
+        return success_response(
+            "Post created successfully",
+            {
+                "post_id": post.id
+            },
+            201
+        )
+
+    except Exception as e:
+
+        db.session.rollback()
+
+        return error_response(
+            str(e),
+            500
+        )
+# ==========================================================
+# LIKE / UNLIKE
+# ==========================================================
+@api_bp.post("/posts/<int:post_id>/like")
+@jwt_required()
+def like_post_api(post_id):
+
+    user_id = int(
+        get_jwt_identity()
+    )
+
+    post = Post.query.get(post_id)
+
+    if not post:
+        return error_response(
+            "Post not found",
+            404
+        )
+
+    like = Like.query.filter_by(
+        user_id=user_id,
+        post_id=post_id
+    ).first()
+
+    if not like:
+
+        # First like
+        like = Like(
+            user_id=user_id,
+            post_id=post_id,
+            is_active=True,
+            rewarded=False
+        )
+
+        db.session.add(like)
+
+    else:
+
+        # Toggle like / unlike
+        like.is_active = not like.is_active
+
+    # IMPORTANT:
+    # Commit the like/unlike change.
+    db.session.commit()
+
+    total_likes = Like.query.filter_by(
+        post_id=post_id,
+        is_active=True
+    ).count()
+
+    return success_response(
+        "Like updated",
+        {
+            "liked": like.is_active,
+            "likes": total_likes
+        }
+    )
+# ==========================================================
+# ADD COMMENT
+# ==========================================================
+
+@api_bp.post("/posts/<int:post_id>/comments")
+@jwt_required()
+def add_comment_api(post_id):
+
+    user_id = int(
+        get_jwt_identity()
+    )
+
+    data = request.get_json(
+        silent=True
+    )
+
+    if not data:
+        return error_response(
+            "Invalid request"
+        )
+
+    text = data.get(
+        "comment",
+        ""
+    ).strip()
+
+    if not text:
+        return error_response(
+            "Comment cannot be empty"
+        )
+
+    post = Post.query.get(post_id)
+
+    if not post:
+        return error_response(
+            "Post not found",
+            404
+        )
+
+    comment = Comment(
+        user_id=user_id,
+        post_id=post_id,
+        comment=text
+    )
+
+    db.session.add(comment)
+    db.session.commit()
+
+    total_comments = Comment.query.filter_by(
+        post_id=post_id
+    ).count()
+
+    return success_response(
+        "Comment added successfully",
+        {
+            "comment_id": comment.id,
+            "comments": total_comments
+        },
+        201
+    )
+
+
+# ==========================================================
+# GET COMMENTS
+# ==========================================================
+
+@api_bp.get("/posts/<int:post_id>/comments")
+@jwt_required()
+def get_comments_api(post_id):
+
+    comments = Comment.query.filter_by(
+        post_id=post_id
+    ).order_by(
+        Comment.created_at.asc()
+    ).all()
+
+    results = []
+
+    for comment in comments:
+
+        user = User.query.get(
+            comment.user_id
+        )
+
+        results.append({
+
+            "id": comment.id,
+
+            "user": {
+                "id": comment.user_id,
+                "name": (
+                    user.full_name
+                    if user
+                    else "Unknown"
+                ),
+                "dp": (
+                    user.user_dp_pic
+                    if user and user.user_dp_pic
+                    else "default_avatar.png"
+                )
+            },
+
+            "comment": comment.comment,
+
+            "created_at": (
+                comment.created_at.strftime(
+                    "%Y-%m-%d %H:%M"
+                )
+                if comment.created_at
+                else None
+            )
+
+        })
+
+    return success_response(
+        "Comments loaded",
+        results
+    )
 # ==========================================================
 # MY PROFILE / UPDATE DP
 # ==========================================================
@@ -563,7 +970,13 @@ def my_profile():
             "User not found",
             404
         )
+    "followers_count": Buddy.query.filter_by(
+        buddy_id=user.id
+    ).count(),
 
+    "following_count": Buddy.query.filter_by(
+        user_id=user.id
+    ).count(),
     if request.method == "PUT":
 
         data = request.get_json(silent=True)
@@ -1010,382 +1423,6 @@ def get_posts_api():
     )
 
 
-# ==========================================================
-# CREATE POST
-# ==========================================================
-
-@api_bp.post("/posts")
-@jwt_required()
-def create_post_api():
-
-    try:
-
-        user_id = int(
-            get_jwt_identity()
-        )
-
-        content = request.form.get(
-            "content",
-            ""
-        ).strip()
-
-        file = request.files.get("file")
-
-        media_url = None
-        media_type = None
-
-        # ======================================================
-        # MEDIA
-        # ======================================================
-
-        if file and file.filename:
-
-            original_filename = file.filename.strip()
-
-            # --------------------------------------------------
-            # Get extension from filename
-            # --------------------------------------------------
-
-            extension = os.path.splitext(
-                original_filename
-            )[1].lower()
-
-            # --------------------------------------------------
-            # Get MIME type
-            # --------------------------------------------------
-
-            mime_type = (
-                file.mimetype or ""
-            ).lower()
-
-            # --------------------------------------------------
-            # If Android didn't provide an extension,
-            # determine it from MIME type.
-            # --------------------------------------------------
-
-            if not extension:
-
-                mime_extensions = {
-
-                    "image/jpeg": ".jpg",
-                    "image/jpg": ".jpg",
-                    "image/png": ".png",
-                    "image/gif": ".gif",
-                    "image/webp": ".webp",
-
-                    "video/mp4": ".mp4",
-                    "video/webm": ".webm",
-                    "video/quicktime": ".mov",
-
-                    "application/pdf": ".pdf",
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx"
-                }
-
-                extension = mime_extensions.get(
-                    mime_type,
-                    ""
-                )
-
-            # --------------------------------------------------
-            # Still no extension = unsupported file
-            # --------------------------------------------------
-
-            if not extension:
-
-                return error_response(
-                    "Unable to determine file type"
-                )
-
-            # --------------------------------------------------
-            # Normalize extension
-            # --------------------------------------------------
-
-            ext = extension.replace(
-                ".",
-                ""
-            ).lower()
-
-            # --------------------------------------------------
-            # Supported types
-            # --------------------------------------------------
-
-            image_extensions = {
-                "png",
-                "jpg",
-                "jpeg",
-                "gif",
-                "webp"
-            }
-
-            video_extensions = {
-                "mp4",
-                "webm",
-                "mov"
-            }
-
-            document_extensions = {
-                "pdf",
-                "docx"
-            }
-
-            # --------------------------------------------------
-            # Determine media type
-            # --------------------------------------------------
-
-            if ext in image_extensions:
-
-                media_type = "image"
-
-            elif ext in video_extensions:
-
-                media_type = "video"
-
-            elif ext in document_extensions:
-
-                media_type = "file"
-
-            else:
-
-                return error_response(
-                    "Unsupported file type"
-                )
-
-            # --------------------------------------------------
-            # Upload to Cloudinary
-            # --------------------------------------------------
-
-            upload = cloudinary.uploader.upload(
-                file,
-                resource_type="auto"
-            )
-
-            media_url = upload.get(
-                "secure_url"
-            )
-
-            if not media_url:
-
-                raise Exception(
-                    "Media upload failed"
-                )
-
-        # ======================================================
-        # CREATE POST
-        # ======================================================
-
-        post = Post(
-
-            user_id=user_id,
-
-            anon_name="Anonymous",
-
-            content=content,
-
-            media_url=media_url,
-
-            media_type=media_type
-
-        )
-
-        db.session.add(post)
-
-        db.session.commit()
-
-        return success_response(
-            "Post created successfully",
-            {
-                "post_id": post.id
-            },
-            201
-        )
-
-    except Exception as e:
-
-        db.session.rollback()
-
-        return error_response(
-            str(e),
-            500
-        )
-# ==========================================================
-# LIKE / UNLIKE
-# ==========================================================
-# ==========================================================
-# LIKE / UNLIKE
-# ==========================================================
-
-@api_bp.post("/posts/<int:post_id>/like")
-@jwt_required()
-def like_post_api(post_id):
-
-    user_id = int(
-        get_jwt_identity()
-    )
-
-    post = Post.query.get(post_id)
-
-    if not post:
-        return error_response(
-            "Post not found",
-            404
-        )
-
-    like = Like.query.filter_by(
-        user_id=user_id,
-        post_id=post_id
-    ).first()
-
-    if not like:
-
-        # First like
-        like = Like(
-            user_id=user_id,
-            post_id=post_id,
-            is_active=True,
-            rewarded=False
-        )
-
-        db.session.add(like)
-
-    else:
-
-        # Toggle like / unlike
-        like.is_active = not like.is_active
-
-    # IMPORTANT:
-    # Commit the like/unlike change.
-    db.session.commit()
-
-    total_likes = Like.query.filter_by(
-        post_id=post_id,
-        is_active=True
-    ).count()
-
-    return success_response(
-        "Like updated",
-        {
-            "liked": like.is_active,
-            "likes": total_likes
-        }
-    )
-# ==========================================================
-# ADD COMMENT
-# ==========================================================
-
-@api_bp.post("/posts/<int:post_id>/comments")
-@jwt_required()
-def add_comment_api(post_id):
-
-    user_id = int(
-        get_jwt_identity()
-    )
-
-    data = request.get_json(
-        silent=True
-    )
-
-    if not data:
-        return error_response(
-            "Invalid request"
-        )
-
-    text = data.get(
-        "comment",
-        ""
-    ).strip()
-
-    if not text:
-        return error_response(
-            "Comment cannot be empty"
-        )
-
-    post = Post.query.get(post_id)
-
-    if not post:
-        return error_response(
-            "Post not found",
-            404
-        )
-
-    comment = Comment(
-        user_id=user_id,
-        post_id=post_id,
-        comment=text
-    )
-
-    db.session.add(comment)
-    db.session.commit()
-
-    total_comments = Comment.query.filter_by(
-        post_id=post_id
-    ).count()
-
-    return success_response(
-        "Comment added successfully",
-        {
-            "comment_id": comment.id,
-            "comments": total_comments
-        },
-        201
-    )
-
-
-# ==========================================================
-# GET COMMENTS
-# ==========================================================
-
-@api_bp.get("/posts/<int:post_id>/comments")
-@jwt_required()
-def get_comments_api(post_id):
-
-    comments = Comment.query.filter_by(
-        post_id=post_id
-    ).order_by(
-        Comment.created_at.asc()
-    ).all()
-
-    results = []
-
-    for comment in comments:
-
-        user = User.query.get(
-            comment.user_id
-        )
-
-        results.append({
-
-            "id": comment.id,
-
-            "user": {
-                "id": comment.user_id,
-                "name": (
-                    user.full_name
-                    if user
-                    else "Unknown"
-                ),
-                "dp": (
-                    user.user_dp_pic
-                    if user and user.user_dp_pic
-                    else "default_avatar.png"
-                )
-            },
-
-            "comment": comment.comment,
-
-            "created_at": (
-                comment.created_at.strftime(
-                    "%Y-%m-%d %H:%M"
-                )
-                if comment.created_at
-                else None
-            )
-
-        })
-
-    return success_response(
-        "Comments loaded",
-        results
-    )
 # ==========================================================
 # BUDDY PAGE
 # ==========================================================
