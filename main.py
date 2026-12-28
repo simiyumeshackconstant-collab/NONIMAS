@@ -961,7 +961,7 @@ def get_comments_api(post_id):
 @jwt_required()
 def my_profile():
 
-    user_id = get_jwt_identity()
+    user_id = int(get_jwt_identity())
 
     user = User.query.get(user_id)
 
@@ -970,13 +970,7 @@ def my_profile():
             "User not found",
             404
         )
-    "followers_count": Buddy.query.filter_by(
-        buddy_id=user.id
-    ).count(),
-
-    "following_count": Buddy.query.filter_by(
-        user_id=user.id
-    ).count(),
+    
     if request.method == "PUT":
 
         data = request.get_json(silent=True)
@@ -996,7 +990,13 @@ def my_profile():
             user.bio = bio
 
         db.session.commit()
-
+    folowers_count = Buddy.query.filter_by(
+        buddy_id=user_id
+    ).count()
+    following_count = Buddy.query.filter_by(
+        user_id=user_id
+    ).count()
+    
     return success_response(
         "Profile loaded",
         {
