@@ -990,13 +990,18 @@ def my_profile():
             user.bio = bio
 
         db.session.commit()
+        #followers and following count
     folowers_count = Buddy.query.filter_by(
         buddy_id=user_id
     ).count()
     following_count = Buddy.query.filter_by(
         user_id=user_id
     ).count()
-    
+        #posts
+    posts_count = Post.query.filter_by(
+        user_id=user_id
+    ).count()
+
     return success_response(
         "Profile loaded",
         {
@@ -1009,7 +1014,10 @@ def my_profile():
             "user_dp_pic": user.user_dp_pic or "default_avatar.png",
             "is_online": user.is_online,
             "last_seen": user.last_seen,
-            "is_verified": user.is_verified
+            "is_verified": user.is_verified,
+            "followers": followers_count,
+            "following": following_count,
+            "posts": posts_count
         }
     )
 
@@ -1053,6 +1061,10 @@ def user_profile_api(user_id):
     following_count = Buddy.query.filter_by(
         user_id=user_id
     ).count()
+        #posts count
+    posts_count = Post.query.filter_by(
+        user_id=user_id
+    ).count()
 
 
     return success_response(
@@ -1064,8 +1076,9 @@ def user_profile_api(user_id):
             "bio": user.bio,
             "is_online": user.is_online,
             "last_seen": user.last_seen,
-            "followers_count": followers_count,
-            "following_count": following_count,
+            "followers": followers_count,
+            "following": following_count,
+            "posts": posts_count,
             "i_added": bool(i_added),
             "added_me": bool(added_me),
             "is_mutual": bool(
