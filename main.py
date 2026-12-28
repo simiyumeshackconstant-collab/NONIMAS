@@ -406,33 +406,6 @@ def me():
             "is_admin": user.is_admin
         }
     )
-@api_bp.post("/auth/presence/heartbeat")
-@jwt_required()
-def presence_heartbeat():
-
-    user_id = get_jwt_identity()
-
-    user = User.query.get(user_id)
-
-    if not user:
-        return error_response(
-            "User not found",
-            404
-        )
-
-    user.is_online = True
-    user.last_seen = datetime.utcnow()
-
-    db.session.commit()
-
-    return success_response(
-        "Presence updated",
-        {
-            "user_id": user.id,
-            "online": True,
-            "last_seen": user.last_seen.isoformat()
-        }
-    )
 @api_bp.post("/auth/logout")
 @jwt_required()
 def logout():
@@ -579,6 +552,114 @@ def internal_server_error(error):
     return error_response(
         "Internal server error",
         500
+    )
+
+# ==========================================================
+# FEED
+# ==========================================================
+
+@api_bp.get("/posts")
+@jwt_required()
+def get_posts_api():
+
+    user_id = int(get_jwt_identity())
+
+    posts = Post.query.order_by(
+        Post.created_at.desc()
+    ).all()
+
+    post_ids = [p.id for p in posts]
+
+    likes_data = db.session.query(
+        Like.post_id,
+        db.func.count(Like.id)
+    ).filter(
+        Like.post_id.in_(post_ids),
+        Like.is_active == True
+    ).group_by(
+        Like.post_id
+    ).all()
+
+    likes_map = {
+        post_id: count
+        for post_id, count in likes_data
+    }
+
+    comments_data = db.session.query(
+        Comment.post_id,
+        db.func.count(Comment.id)
+    ).filter(
+        Comment.post_id.in_(post_ids)
+    ).group_by(
+        Comment.post_id
+    ).all()
+
+    comments_map = {
+        post_id: count
+        for post_id, count in comments_data
+    }
+
+    user_likes = Like.query.filter(
+        Like.user_id == user_id,
+        Like.post_id.in_(post_ids),
+        Like.is_active == True
+    ).all()
+
+    liked_posts = {
+        like.post_id
+        for like in user_likes
+    }
+
+    data = []
+
+    for post in posts:
+
+        owner = User.query.get(post.user_id)
+
+        data.append({
+
+            "id": post.id,
+
+            "content": post.content,
+
+            "media": post.media_url,
+
+            "type": post.media_type,
+
+            "user": {
+                "id": post.user_id,
+                "name": owner.full_name if owner else "Unknown",
+                "dp": (
+                    owner.user_dp_pic
+                    if owner and owner.user_dp_pic
+                    else "default_avatar.png"
+                )
+            },
+
+            "likes": likes_map.get(
+                post.id,
+                0
+            ),
+
+            "comments": comments_map.get(
+                post.id,
+                0
+            ),
+
+            "liked": post.id in liked_posts,
+
+            "created_at": (
+                post.created_at.strftime(
+                    "%Y-%m-%d %H:%M"
+                )
+                if post.created_at
+                else None
+            )
+        })
+
+    return success_response(
+        "Posts loaded",
+        data
     )
 
 # ==========================================================
@@ -1020,6 +1101,96 @@ def my_profile():
             "posts": posts_count
         }
     )
+@api_bp.get("/profile/me/posts")
+@jwt_required()
+def my_posts_api():
+
+    user_id = int(get_jwt_identity())
+
+    posts = Post.query.filter_by(
+        user_id=user_id
+    ).order_by(
+        Post.created_at.desc()
+    ).all()
+
+    post_ids = [post.id for post in posts]
+
+    likes_data = db.session.query(
+        Like.post_id,
+        db.func.count(Like.id)
+    ).filter(
+        Like.post_id.in_(post_ids),
+        Like.is_active == True
+    ).group_by(
+        Like.post_id
+    ).all() if post_ids else []
+
+    likes_map = dict(likes_data)
+
+    comments_data = db.session.query(
+        Comment.post_id,
+        db.func.count(Comment.id)
+    ).filter(
+        Comment.post_id.in_(post_ids)
+    ).group_by(
+        Comment.post_id
+    ).all() if post_ids else []
+
+    comments_map = dict(comments_data)
+
+    user_likes = Like.query.filter(
+        Like.user_id == user_id,
+        Like.post_id.in_(post_ids),
+        Like.is_active == True
+    ).all() if post_ids else []
+
+    liked_posts = {
+        like.post_id for like in user_likes
+    }
+
+    data = []
+
+    for post in posts:
+
+        owner = User.query.get(post.user_id)
+
+        data.append({
+
+            "id": post.id,
+
+            "content": post.content,
+
+            "media": post.media_url,
+
+            "type": post.media_type,
+
+            "user": {
+                "id": post.user_id,
+                "name": owner.full_name if owner else "Unknown",
+                "dp": (
+                    owner.user_dp_pic
+                    if owner and owner.user_dp_pic
+                    else "default_avatar.png"
+                )
+            },
+
+            "likes": likes_map.get(post.id, 0),
+
+            "comments": comments_map.get(post.id, 0),
+
+            "liked": post.id in liked_posts,
+
+            "created_at": (
+                post.created_at.strftime("%Y-%m-%d %H:%M")
+                if post.created_at
+                else None
+            )
+        })
+
+    return success_response(
+        "My posts loaded",
+        data
+    )
 
 
 # ==========================================================
@@ -1086,15 +1257,16 @@ def user_profile_api(user_id):
             )
         }
     )
-
-
-# ==========================================================
-# USER POSTS
-# ==========================================================
-
 @api_bp.get("/profile/<int:user_id>/userposts")
 @jwt_required()
 def userposts_api(user_id):
+
+    current_id = int(get_jwt_identity())
+
+    profile_user = User.query.get(user_id)
+
+    if not profile_user:
+        return error_response("User not found", 404)
 
     posts = Post.query.filter_by(
         user_id=user_id
@@ -1102,26 +1274,93 @@ def userposts_api(user_id):
         Post.created_at.desc()
     ).all()
 
+    post_ids = [post.id for post in posts]
+
+    # --------------------------------
+    # LIKE COUNTS
+    # --------------------------------
+
+    likes_data = db.session.query(
+        Like.post_id,
+        db.func.count(Like.id)
+    ).filter(
+        Like.post_id.in_(post_ids),
+        Like.is_active == True
+    ).group_by(
+        Like.post_id
+    ).all() if post_ids else []
+
+    likes_map = dict(likes_data)
+
+    # --------------------------------
+    # COMMENT COUNTS
+    # --------------------------------
+
+    comments_data = db.session.query(
+        Comment.post_id,
+        db.func.count(Comment.id)
+    ).filter(
+        Comment.post_id.in_(post_ids)
+    ).group_by(
+        Comment.post_id
+    ).all() if post_ids else []
+
+    comments_map = dict(comments_data)
+
+    # --------------------------------
+    # CURRENT USER'S LIKES
+    # --------------------------------
+
+    user_likes = Like.query.filter(
+        Like.user_id == current_id,
+        Like.post_id.in_(post_ids),
+        Like.is_active == True
+    ).all() if post_ids else []
+
+    liked_posts = {
+        like.post_id for like in user_likes
+    }
+
+    # --------------------------------
+    # BUILD RESPONSE
+    # --------------------------------
+
+    data = []
+
+    for post in posts:
+
+        owner = User.query.get(post.user_id)
+
+        data.append({
+            "id": post.id,
+            "content": post.content,
+            "media": post.media_url,
+            "type": post.media_type,
+
+            "user": {
+                "id": post.user_id,
+                "name": owner.full_name if owner else "Unknown",
+                "dp": (
+                    owner.user_dp_pic
+                    if owner and owner.user_dp_pic
+                    else "default_avatar.png"
+                )
+            },
+
+            "likes": likes_map.get(post.id, 0),
+            "comments": comments_map.get(post.id, 0),
+            "liked": post.id in liked_posts,
+
+            "created_at": (
+                post.created_at.strftime("%Y-%m-%d %H:%M")
+                if post.created_at else None
+            )
+        })
+
     return success_response(
         "Posts loaded",
-        [
-            {
-                "id": p.id,
-                "content": p.content,
-                "media": p.media_url,
-                "type": p.media_type,
-                "created_at": (
-                    p.created_at.strftime(
-                        "%Y-%m-%d %H:%M"
-                    )
-                    if p.created_at else None
-                )
-            }
-            for p in posts
-        ]
+        data
     )
-
-
 # ==========================================================
 # USER INFO
 # ==========================================================
@@ -1280,162 +1519,6 @@ def update_profile_picture():
             str(e),
             500
         )
-# ==========================================================
-# MY POSTS
-# ==========================================================
-
-@api_bp.get("/profile/me/posts")
-@jwt_required()
-def my_posts_api():
-
-    user_id = int(
-        get_jwt_identity()
-    )
-
-    posts = Post.query.filter_by(
-        user_id=user_id
-    ).order_by(
-        Post.created_at.desc()
-    ).all()
-
-    data = []
-
-    for post in posts:
-
-        data.append({
-
-            "id": post.id,
-
-            "content": post.content,
-
-            "media": post.media_url,
-
-            "type": post.media_type,
-
-            "created_at": (
-                post.created_at.strftime(
-                    "%Y-%m-%d %H:%M"
-                )
-                if post.created_at
-                else None
-            )
-
-        })
-
-    return success_response(
-        "My posts loaded",
-        data
-    )
-
-# ==========================================================
-# FEED
-# ==========================================================
-
-@api_bp.get("/posts")
-@jwt_required()
-def get_posts_api():
-
-    user_id = int(get_jwt_identity())
-
-    posts = Post.query.order_by(
-        Post.created_at.desc()
-    ).all()
-
-    post_ids = [p.id for p in posts]
-
-    likes_data = db.session.query(
-        Like.post_id,
-        db.func.count(Like.id)
-    ).filter(
-        Like.post_id.in_(post_ids),
-        Like.is_active == True
-    ).group_by(
-        Like.post_id
-    ).all()
-
-    likes_map = {
-        post_id: count
-        for post_id, count in likes_data
-    }
-
-    comments_data = db.session.query(
-        Comment.post_id,
-        db.func.count(Comment.id)
-    ).filter(
-        Comment.post_id.in_(post_ids)
-    ).group_by(
-        Comment.post_id
-    ).all()
-
-    comments_map = {
-        post_id: count
-        for post_id, count in comments_data
-    }
-
-    user_likes = Like.query.filter(
-        Like.user_id == user_id,
-        Like.post_id.in_(post_ids),
-        Like.is_active == True
-    ).all()
-
-    liked_posts = {
-        like.post_id
-        for like in user_likes
-    }
-
-    data = []
-
-    for post in posts:
-
-        owner = User.query.get(post.user_id)
-
-        data.append({
-
-            "id": post.id,
-
-            "content": post.content,
-
-            "media": post.media_url,
-
-            "type": post.media_type,
-
-            "user": {
-                "id": post.user_id,
-                "name": owner.full_name if owner else "Unknown",
-                "dp": (
-                    owner.user_dp_pic
-                    if owner and owner.user_dp_pic
-                    else "default_avatar.png"
-                )
-            },
-
-            "likes": likes_map.get(
-                post.id,
-                0
-            ),
-
-            "comments": comments_map.get(
-                post.id,
-                0
-            ),
-
-            "liked": post.id in liked_posts,
-
-            "created_at": (
-                post.created_at.strftime(
-                    "%Y-%m-%d %H:%M"
-                )
-                if post.created_at
-                else None
-            )
-        })
-
-    return success_response(
-        "Posts loaded",
-        data
-    )
-
-
 # ==========================================================
 # BUDDY PAGE
 # ==========================================================
