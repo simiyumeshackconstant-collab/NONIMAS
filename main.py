@@ -991,7 +991,7 @@ def my_profile():
 
         db.session.commit()
         #followers and following count
-    folowers_count = Buddy.query.filter_by(
+    followers_count = Buddy.query.filter_by(
         buddy_id=user_id
     ).count()
     following_count = Buddy.query.filter_by(
