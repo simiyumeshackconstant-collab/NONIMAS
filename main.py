@@ -4627,100 +4627,72 @@ def notifications():
             ]
         }
     )
-# ==========================================================
-# SEARCH
-# ==========================================================
+    #===============================================
+    #SEARCH
 @api_bp.get("/search")
 @jwt_required()
 def search():
-
-    q = request.args.get(
-        "q",
-        ""
-    ).strip()
+    q = request.args.get("q", "").strip()
 
     if not q:
+        return success_response("Search completed", {
+            "users": [],
+            "posts": []
+        })
 
-        return success_response(
-            "Search completed",
-            {
-                "users": [],
-                "posts": [],
-                "messages": [],
-                "transactions": []
-            }
-        )
-
-    user_id = int(get_jwt_identity())
-
+    # ---------------------------------------
+    # SEARCH USERS
+    # ---------------------------------------
     users = User.query.filter(
         User.full_name.ilike(f"%{q}%")
     ).limit(10).all()
 
-    posts = Post.query.filter(
-        Post.content.ilike(f"%{q}%")
-    ).limit(10).all()
-
-    messages = ChatMessage.query.filter(
-        (
-            (ChatMessage.sender_id == user_id) |
-            (ChatMessage.receiver_id == user_id)
-        ) &
-        ChatMessage.message.ilike(f"%{q}%")
-    ).limit(10).all()
-
-    transactions = DepositTransaction.query.filter(
-        DepositTransaction.paypal_order_id.ilike(f"%{q}%")
-    ).limit(10).all()
-
-    return success_response(
-        "Search completed",
+    user_results = [
         {
-            "users": [
-                {
-                    "id": user.id,
-                    "name": user.full_name,
-                    "dp": user.user_dp_pic
-                }
-                for user in users
-            ],
-
-            "posts": [
-                {
-                    "id": post.id,
-                    "content": (
-                        post.content[:100]
-                        if post.content
-                        else ""
-                    )
-                }
-                for post in posts
-            ],
-
-            "messages": [
-                {
-                    "id": message.id,
-                    "message": (
-                        message.message[:100]
-                        if message.message
-                        else ""
-                    ),
-                    "sender": message.sender_id,
-                    "receiver": message.receiver_id
-                }
-                for message in messages
-            ],
-
-            "transactions": [
-                {
-                    "id": transaction.id,
-                    "reference": transaction.paypal_order_id,
-                    "amount": transaction.amount
-                }
-                for transaction in transactions
-            ]
+            "id": user.id,
+            "name": user.full_name,
+            "dp": user.user_dp_pic
         }
+        for user in users
+    ]
+
+    # ---------------------------------------
+    # SEARCH POSTS AND THEIR AUTHORS
+    # ---------------------------------------
+    post_rows = (
+        db.session.query(Post, User)
+        .join(User, Post.user_id == User.id)
+        .filter(Post.content.ilike(f"%{q}%"))
+        .order_by(Post.created_at.desc())
+        .limit(10)
+        .all()
     )
+
+    post_results = [
+        {
+            "id": post.id,
+            "content": post.content or "",
+            "user_id": author.id,
+            "author_name": author.full_name,
+            "author_dp_pic": author.user_dp_pic,
+            "media_url": post.media_url,
+            "media_type": post.media_type,
+            "created_at": (
+                post.created_at.isoformat()
+                if post.created_at else None
+            )
+        }
+        for post, author in post_rows
+    ]
+
+    # ---------------------------------------
+    # RESPONSE
+    # ---------------------------------------
+    return success_response("Search completed", {
+        "users": user_results,
+        "posts": post_results
+    })
+
 
 # ==========================================================
 # VIDEOS
